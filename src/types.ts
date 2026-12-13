@@ -538,6 +538,11 @@ export interface CoreConfigField {
   choices?: CoreConfigChoice[];
   fields?: CoreConfigField[];
   item_fields?: CoreConfigField[];
+  /** Structured JSON fields: expected root and item shape, checked by the server. */
+  json_root?: 'array' | 'object';
+  json_item_kind?: 'object';
+  known_keys?: string[];
+  examples?: { label: string; value: unknown }[];
 }
 
 export interface CoreConfigSection {

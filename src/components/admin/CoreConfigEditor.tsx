@@ -149,10 +149,14 @@ function JsonField({
   value,
   onChange,
   rows = 6,
+  root,
+  examples,
 }: {
   value: unknown;
   onChange: (next: unknown) => void;
   rows?: number;
+  root?: 'array' | 'object';
+  examples?: { label: string; value: unknown }[];
 }): ReactNode {
   const [text, setText] = useState(() => stringify(value));
   const [error, setError] = useState('');
@@ -162,8 +166,51 @@ function JsonField({
     if (!focused.current) setText(stringify(value));
   }, [value]);
 
+  const shapeError = (parsed: unknown): string => {
+    if (root === 'array' && !Array.isArray(parsed)) {
+      return t('corecfg_json_need_array', '这里需要一个 JSON 数组，每个元素是一个参数对象');
+    }
+    if (root === 'object' && (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))) {
+      return t('corecfg_json_need_object', '这里需要一个 JSON 对象');
+    }
+    return '';
+  };
+
+  const apply = (raw: string) => {
+    setText(raw);
+    if (!raw.trim()) {
+      setError('');
+      onChange(null);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      setError(shapeError(parsed));
+      onChange(parsed);
+    } catch (exc) {
+      setError(String(exc).replace(/^JSON\.parse: /, ''));
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
+      {!!examples?.length && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] uppercase tracking-wide text-muted">
+            {t('corecfg_examples', '示例')}
+          </span>
+          {examples.map((example) => (
+            <button
+              key={example.label}
+              type="button"
+              className="rounded-full border border-border bg-default px-2 py-0.5 font-mono text-[10px] text-muted transition hover:border-accent/60 hover:text-accent"
+              onClick={() => apply(JSON.stringify(example.value, null, 2))}
+            >
+              {example.label}
+            </button>
+          ))}
+        </div>
+      )}
       <textarea
         value={text}
         rows={rows}
@@ -174,22 +221,7 @@ function JsonField({
         onFocus={() => {
           focused.current = true;
         }}
-        onChange={(event) => {
-          const raw = event.target.value;
-          setText(raw);
-          if (!raw.trim()) {
-            setError('');
-            onChange(null);
-            return;
-          }
-          try {
-            const parsed = JSON.parse(raw);
-            setError('');
-            onChange(parsed);
-          } catch (exc) {
-            setError(String(exc).replace(/^JSON\.parse: /, ''));
-          }
-        }}
+        onChange={(event) => apply(event.target.value)}
         onBlur={() => {
           focused.current = false;
           setText(stringify(value));
@@ -491,7 +523,15 @@ function FieldView({
       );
       break;
     case 'json':
-      control = <JsonField value={value} rows={field.rows || 6} onChange={(next) => update(next)} />;
+      control = (
+        <JsonField
+          value={value}
+          rows={field.rows || 6}
+          root={field.json_root}
+          examples={field.examples}
+          onChange={(next) => update(next)}
+        />
+      );
       break;
     case 'timeout':
       control = <TimeoutField value={value} onChange={(next) => update(next)} />;
@@ -529,6 +569,15 @@ function FieldView({
 
 /* --------------------------------------------------------------------- pane */
 
+function filterWarnings(result: {
+  warnings?: CoreConfigError[];
+  unknown_keys?: string[];
+}): CoreConfigError[] {
+  // Unknown top-level keys already have their own banner; do not repeat them.
+  const unknown = new Set(result.unknown_keys || []);
+  return (result.warnings || []).filter((warning) => !unknown.has(warning.path));
+}
+
 export const CoreConfigEditor = forwardRef<
   PaneHandle,
   { onStatus: (msg: string, kind?: string) => void }
@@ -537,6 +586,7 @@ export const CoreConfigEditor = forwardRef<
   const [data, setData] = useState<Record<string, unknown>>(EMPTY);
   const [original, setOriginal] = useState('{}');
   const [errors, setErrors] = useState<CoreConfigError[]>([]);
+  const [warnings, setWarnings] = useState<CoreConfigError[]>([]);
   const [banner, setBanner] = useState('');
   const [active, setActive] = useState('');
   const [saving, setSaving] = useState(false);
@@ -556,6 +606,7 @@ export const CoreConfigEditor = forwardRef<
       setData(result.data || {});
       setOriginal(JSON.stringify(result.data || {}));
       setErrors([]);
+      setWarnings(filterWarnings(result));
       setBanner('');
       setActive(result.schema.sections[0]?.id || '');
       onStatus(result.path || 'config.json');
@@ -582,6 +633,7 @@ export const CoreConfigEditor = forwardRef<
       const result: CoreConfigPayload & { error?: string; note?: string } = await res.json();
       if (!result.success) {
         setErrors(result.errors || []);
+        setWarnings(filterWarnings(result));
         setBanner(result.error || t('corecfg_save_failed', '保存失败'));
         if (result.data) {
           setData(result.data);
@@ -594,6 +646,7 @@ export const CoreConfigEditor = forwardRef<
       setData(result.data || {});
       setOriginal(JSON.stringify(result.data || {}));
       setErrors([]);
+      setWarnings(filterWarnings(result));
       setBanner('');
       onStatus(result.note || t('corecfg_saved', '核心配置已保存'), 'ok');
     } catch (error) {
@@ -690,6 +743,31 @@ export const CoreConfigEditor = forwardRef<
             {totalErrors > 0 && (
               <div className="rounded-xl border border-warning/30 bg-warning-soft px-3.5 py-2.5 text-xs text-warning">
                 {t('corecfg_error_count', '有 {n} 个字段未通过校验，修正后即可保存。').replace('{n}', String(totalErrors))}
+              </div>
+            )}
+            {!!warnings.length && (
+              <div className="rounded-xl border border-warning/25 bg-warning-soft/60 px-3.5 py-2.5 text-[11px] leading-relaxed text-warning">
+                <div className="mb-1 flex items-center gap-1.5 text-xs font-medium">
+                  <span>💡</span>
+                  {t('corecfg_warning_title', '可以保存，但这里有几点值得确认')}
+                </div>
+                <ul className="space-y-1">
+                  {warnings.slice(0, 8).map((warning, index) => (
+                    <li key={`${warning.path}-${index}`} className="flex min-w-0 gap-1.5">
+                      {warning.path && (
+                        <code className="shrink-0 rounded bg-background/40 px-1 font-mono text-[10px]">
+                          {warning.path}
+                        </code>
+                      )}
+                      <span className="min-w-0">{warning.message}</span>
+                    </li>
+                  ))}
+                </ul>
+                {warnings.length > 8 && (
+                  <div className="mt-1 text-[10px] opacity-80">
+                    {t('corecfg_warning_more', '还有 {n} 条提示未显示。').replace('{n}', String(warnings.length - 8))}
+                  </div>
+                )}
               </div>
             )}
             {!!payload.unknown_keys.length && (
