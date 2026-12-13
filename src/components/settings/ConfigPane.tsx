@@ -26,7 +26,7 @@ interface FileState {
 
 export const ConfigPane = forwardRef<
   PaneHandle,
-  { mode: 'configs' | 'global'; onStatus: (msg: string, kind?: string) => void }
+  { mode: 'configs' | 'global' | 'assets'; onStatus: (msg: string, kind?: string) => void }
 >(function ConfigPane({ mode, onStatus }, ref): ReactNode {
   const [groups, setGroups] = useState<ConfigGroup[]>([]);
   const [globalFiles, setGlobalFiles] = useState<ConfigFileInfo[]>([]);
@@ -107,7 +107,9 @@ export const ConfigPane = forwardRef<
       try {
         const res = await fetch('/api/settings/global');
         const data = await res.json();
-        const files: ConfigFileInfo[] = data.files || [];
+        const files: ConfigFileInfo[] = (data.files || []).filter(
+          (file: ConfigFileInfo) => mode !== 'assets' || file.path !== 'config.json',
+        );
         setGlobalFiles(files);
         selectFile(files[0] || null);
       } catch (e) {

@@ -510,3 +510,110 @@ export interface Persona {
   created_at: string;
   updated_at: string;
 }
+
+
+/* ------------------------------------------------------- core config editor */
+
+export interface CoreConfigChoice {
+  value: string;
+  label: string;
+}
+
+export interface CoreConfigField {
+  key: string;
+  label: string;
+  kind: 'text' | 'textarea' | 'password' | 'integer' | 'number' | 'boolean'
+    | 'select' | 'tags' | 'json' | 'timeout' | 'object' | 'list';
+  description?: string;
+  required?: boolean;
+  placeholder?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  rows?: number;
+  width?: 'full' | 'half' | 'third';
+  secret?: boolean;
+  allow_empty?: boolean;
+  default?: unknown;
+  choices?: CoreConfigChoice[];
+  fields?: CoreConfigField[];
+  item_fields?: CoreConfigField[];
+}
+
+export interface CoreConfigSection {
+  id: string;
+  title: string;
+  icon?: string;
+  description?: string;
+  prefix?: string;
+  fields: CoreConfigField[];
+}
+
+export interface CoreConfigError {
+  path: string;
+  message: string;
+}
+
+export interface CoreConfigPayload {
+  success: boolean;
+  path: string;
+  schema: {
+    sections: CoreConfigSection[];
+    strict: boolean;
+    known_top_level: string[];
+    note: string;
+  };
+  data: Record<string, unknown>;
+  has_secret: Record<string, boolean>;
+  unknown_keys: string[];
+  errors: CoreConfigError[];
+  warnings: CoreConfigError[];
+}
+
+/* --------------------------------------------------------------- updater */
+
+export interface UpdateCheck {
+  success: boolean;
+  current: {
+    version: string;
+    commit: string;
+    short_commit: string;
+    branch: string;
+    date: string;
+    subject: string;
+    dirty: boolean;
+    is_git: boolean;
+    repo: string;
+  };
+  latest: {
+    version?: string;
+    tag?: string;
+    commit?: string;
+    short_commit?: string;
+    kind?: string;
+    url?: string;
+    published_at?: string;
+    behind_by?: number;
+    ahead_by?: number;
+  };
+  update_available: boolean;
+  changelog: string;
+  source: string;
+  checked_at: number;
+  cached?: boolean;
+  error?: string;
+}
+
+export interface UpdateStatus {
+  success?: boolean;
+  status: 'idle' | 'running' | 'success' | 'error';
+  step: string;
+  progress: number;
+  log: string[];
+  error: string;
+  started_at: number;
+  finished_at: number;
+  restart_required: boolean;
+  from_version: string;
+  to_version: string;
+}
