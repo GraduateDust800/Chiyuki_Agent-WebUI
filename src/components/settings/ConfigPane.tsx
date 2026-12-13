@@ -107,9 +107,9 @@ export const ConfigPane = forwardRef<
       try {
         const res = await fetch('/api/settings/global');
         const data = await res.json();
-        const files: ConfigFileInfo[] = (data.files || []).filter(
-          (file: ConfigFileInfo) => mode !== 'assets' || file.path !== 'config.json',
-        );
+        // ``assets`` is the source-level escape hatch: custom CSS/JS *and*
+        // config.json (for keys the strict form does not expose yet).
+        const files: ConfigFileInfo[] = data.files || [];
         setGlobalFiles(files);
         selectFile(files[0] || null);
       } catch (e) {

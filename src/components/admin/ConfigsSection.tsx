@@ -41,7 +41,7 @@ export function ConfigsSection({
             ? t('admin_config_core_hint', '由代码定义、保存前严格校验的 config.json 编辑器')
             : mode === 'configs'
               ? t('settings_empty', '选择一个插件配置进行编辑')
-              : t('admin_config_assets_hint', '自定义样式与脚本（保存后刷新 WebUI 生效）')}
+              : t('admin_config_assets_hint', '源码模式：config.json 与自定义样式 / 脚本')}
         </span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="secondary" onPress={() => paneRef.current?.reset()}>
