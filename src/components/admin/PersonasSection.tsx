@@ -221,7 +221,13 @@ export function PersonasSection({
             <Field label={t('admin_persona_description', '备注')}>
               <TextInput value={draft.description} onChange={(v) => setDraft({ ...draft, description: v })} />
             </Field>
-            <Field label={t('admin_persona_prompt', '系统提示词')}>
+            <Field
+              label={t('admin_persona_prompt', '系统提示词')}
+              hint={t(
+                'admin_persona_prompt_placeholders',
+                '支持占位符，发送给模型前会自动替换成实际内容：{CHARACTER_ID} 角色 ID、{BOT_NAME} 机器人名、{USER} 系统用户名、{MODEL} 模型、{MODE} 模式、{WORKSPACE} 工作区、{DISTRO} 发行版、{DE} 桌面环境、{DATE} 日期、{TIME} 时间、{DATETIME} 日期时间、{WEEKDAY} 星期、{TIMEZONE} 时区等（也可写成 {{NAME}}）。未知的占位符原样保留。',
+              )}
+            >
               <TextArea
                 value={draft.system_prompt}
                 onChange={(v) => setDraft({ ...draft, system_prompt: v })}

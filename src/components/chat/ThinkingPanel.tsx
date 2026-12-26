@@ -4,16 +4,24 @@ import { t } from '../../lib/i18n';
 import { Markdown } from './Markdown';
 
 export function ThinkingPanel({ open, onClose }: { open: boolean; onClose: () => void }): ReactNode {
-  const { messages } = useApp();
+  const { messages, panelMessageId } = useApp();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const autoScrollRef = useRef(true);
 
   let blocks: { step: number; title: string; content: string }[] = [];
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].kind === 'assistant') {
-      blocks = (messages[i] as Extract<typeof messages[number], { kind: 'assistant' }>).thinking.blocks;
-      break;
+  const selected = panelMessageId
+    ? messages.find((message) => message.id === panelMessageId && message.kind === 'assistant')
+    : null;
+  if (selected?.kind === 'assistant') {
+    blocks = selected.thinking.blocks;
+  } else {
+    // Backward-compatible fallback for a bubble removed while the panel is open.
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].kind === 'assistant') {
+        blocks = (messages[i] as Extract<typeof messages[number], { kind: 'assistant' }>).thinking.blocks;
+        break;
+      }
     }
   }
 
@@ -21,7 +29,7 @@ export function ThinkingPanel({ open, onClose }: { open: boolean; onClose: () =>
     autoScrollRef.current = true;
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [open, blocks.length]);
+  }, [open, panelMessageId, blocks.length]);
 
   useEffect(() => {
     const content = contentRef.current;

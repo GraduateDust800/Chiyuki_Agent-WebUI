@@ -167,7 +167,7 @@ export function AssistantMessage({
           <button
             type="button"
             className="mb-1 flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-muted transition hover:bg-surface-hover"
-            onClick={openPanel}
+            onClick={() => openPanel(message.id)}
           >
             {thinking.active ? (
               <span className="thinking-dots flex items-center gap-1 text-warning">

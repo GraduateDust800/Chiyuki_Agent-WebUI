@@ -33,6 +33,7 @@ import type {
   ThinkingBlock,
   TodoItem,
   VersionInfo,
+  WebTurnRecord,
   WorkspaceSummary,
 } from '../types';
 
@@ -78,6 +79,55 @@ function formatThinking(raw: string): Pick<ThinkingBlock, 'title' | 'content' | 
   return { title, content, raw };
 }
 
+/** Restore the snake_case buffers used by the server's live/persisted snapshots. */
+function restoreParts(parts: WebTurnRecord['parts'] | undefined): MessagePart[] {
+  return splitAnswerParts(
+    (parts || []).map((part) => {
+      const merged: MessagePart = { ...part, id: part.id || uid() };
+      if (merged.type === 'tool' && !merged.argsRaw && typeof part.args_raw === 'string') {
+        merged.argsRaw = part.args_raw;
+      }
+      if (merged.type === 'tool' && !merged.liveOutput && typeof part.output_live === 'string') {
+        merged.liveOutput = part.output_live;
+      }
+      return merged;
+    }),
+    uid,
+  );
+}
+
+/** Build a finished bubble without throwing away its saved thinking/tool timeline. */
+function restoredAssistant(
+  content: string,
+  attachments?: AttachmentRecord[],
+  web?: WebTurnRecord | null,
+): AssistantMessage {
+  const storedParts = [...(web?.parts || [])];
+  // Legacy records have only content. This also repairs an interrupted record
+  // whose final answer was committed without a corresponding answer event.
+  if (!storedParts.length || (content && !storedParts.some((part) => part.type === 'answer'))) {
+    storedParts.push({ type: 'answer', id: uid(), text: content || '' });
+  }
+  const thinking = web?.thinking;
+  return {
+    ...newAssistant(),
+    done: true,
+    restored: true,
+    attachments: attachments || [],
+    thinking: {
+      active: false,
+      done: !!thinking && (thinking.done || thinking.blocks.length > 0),
+      elapsedMs: thinking?.elapsed_ms || 0,
+      startedAt: null,
+      blocks: (thinking?.blocks || []).map((block) => ({
+        step: block.step,
+        ...formatThinking(block.raw || ''),
+      })),
+    },
+    parts: restoreParts(storedParts),
+  };
+}
+
 /** Extract the compaction summary a context_compactor system message carries. */
 function parseCompactionNotice(content: string): { text: string; count: number } | null {
   if (!content || !content.includes('conversation_summary')) return null;
@@ -115,6 +165,8 @@ export interface AppState {
   /** How many prompts may wait per session (server-side setting). */
   queueLimit: number;
   panelOpen: boolean;
+  /** Assistant bubble whose saved thinking is open in the side panel. */
+  panelMessageId: string | null;
   homeDir: string | null;
   composerDraft: string;
   todos: TodoItem[];
@@ -137,6 +189,7 @@ const initialState: AppState = {
   queueBySession: {},
   queueLimit: 5,
   panelOpen: false,
+  panelMessageId: null,
   homeDir: null,
   composerDraft: '',
   todos: [],
@@ -159,7 +212,7 @@ type Action =
   | { type: 'SET_CONNECTED'; value: boolean }
   | ({ type: 'SET_PROCESSING'; value: boolean } & SessionArg)
   | { type: 'SET_SESSION_RUNNING'; sessionId: string; running: boolean }
-  | { type: 'SET_PANEL_OPEN'; value: boolean }
+  | { type: 'SET_PANEL_OPEN'; value: boolean; messageId?: string | null }
   | { type: 'SET_HOME'; path: string }
   | ({ type: 'CLEAR_SESSION' } & SessionArg)
   | { type: 'REMOVE_SESSION'; sessionId: string }
@@ -194,6 +247,7 @@ type Action =
       assistantIndex: number;
       content: string;
       attachments: AttachmentRecord[];
+      web?: WebTurnRecord | null;
       versionCount?: number;
       versionIndex?: number;
     } & SessionArg)
@@ -268,13 +322,7 @@ function historyToMessages(history: HistoryMessage[]): ChatMessage[] {
       const versions = versionOf(currentUser);
       currentUser = null;
       messages.push({
-        ...newAssistant(),
-        done: true,
-        attachments: msg.attachments || [],
-        parts: splitAnswerParts(
-          [{ type: 'answer' as const, id: uid(), text: msg.content || '' }],
-          uid,
-        ),
+        ...restoredAssistant(msg.content || '', msg.attachments, msg.web),
         ...(versions ? { versionCount: versions.count, versionIndex: versions.index } : {}),
       });
     } else if (msg.role === 'system') {
@@ -411,7 +459,13 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, sessions, processingBySession };
     }
     case 'SET_PANEL_OPEN':
-      return { ...state, panelOpen: action.value };
+      return {
+        ...state,
+        panelOpen: action.value,
+        panelMessageId: action.value
+          ? action.messageId !== undefined ? action.messageId : state.panelMessageId
+          : state.panelMessageId,
+      };
     case 'SET_HOME':
       return { ...state, homeDir: action.path };
     case 'CLEAR_SESSION': {
@@ -473,23 +527,7 @@ function reducer(state: AppState, action: Action): AppState {
             ...formatThinking(block.raw || ''),
           })),
         },
-        parts: splitAnswerParts(
-          (live.parts || []).map((part) => {
-            const merged: MessagePart = { ...part, id: part.id || uid() };
-            // The live snapshot speaks snake_case; lift the raw args buffer so
-            // the restored card can keep showing its preview.
-            if (merged.type === 'tool' && !merged.argsRaw && typeof part.args_raw === 'string') {
-              merged.argsRaw = part.args_raw;
-            }
-            // Same for the live output of a command that is still running: a
-            // tab opened mid-turn picks the feed up where it is.
-            if (merged.type === 'tool' && !merged.liveOutput && typeof part.output_live === 'string') {
-              merged.liveOutput = part.output_live;
-            }
-            return merged;
-          }),
-          uid,
-        ),
+        parts: restoreParts(live.parts),
       });
       return withProcessing(withMessages(state, sid, messages), sid, true);
     }
@@ -809,13 +847,9 @@ function reducer(state: AppState, action: Action): AppState {
         ordinal += 1;
         if (ordinal !== action.assistantIndex) return msg;
         return {
-          ...msg,
-          parts: splitAnswerParts(
-            [{ type: 'answer' as const, id: uid(), text: action.content }],
-            uid,
-          ),
-          attachments: action.attachments,
-          done: true,
+          ...restoredAssistant(action.content, action.attachments, action.web),
+          // Keep the row identity stable for selection and action handlers.
+          id: msg.id,
           interrupted: false,
           versionCount: action.versionCount && action.versionCount > 1 ? action.versionCount : undefined,
           versionIndex: action.versionIndex ?? msg.versionIndex,
@@ -928,7 +962,7 @@ interface AppActions {
   selectVersion: (assistantIndex: number, versionIndex: number) => void;
   continueTurn: () => void;
   setComposerDraft: (value: string) => void;
-  openPanel: () => void;
+  openPanel: (messageId?: string) => void;
   closePanel: () => void;
   setHomeDir: (path: string) => void;
 }
@@ -1183,7 +1217,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     dispatch({ type: 'SET_COMPOSER_DRAFT', value });
   }, []);
 
-  const openPanel = useCallback(() => dispatch({ type: 'SET_PANEL_OPEN', value: true }), []);
+  const openPanel = useCallback((messageId?: string) => {
+    dispatch({ type: 'SET_PANEL_OPEN', value: true, messageId: messageId ?? null });
+  }, []);
   const closePanel = useCallback(() => dispatch({ type: 'SET_PANEL_OPEN', value: false }), []);
   const setHomeDir = useCallback((path: string) => dispatch({ type: 'SET_HOME', path }), []);
 
@@ -1623,6 +1659,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       versions?: number;
       content?: string;
       attachments?: AttachmentRecord[];
+      web?: WebTurnRecord | null;
     }) => {
       if (!data?.session_id || typeof data.assistant_index !== 'number') return;
       dispatch({
@@ -1631,6 +1668,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         assistantIndex: data.assistant_index,
         content: data.content || '',
         attachments: data.attachments || [],
+        web: data.web,
         versionCount: data.versions,
         versionIndex: data.version_index,
       });

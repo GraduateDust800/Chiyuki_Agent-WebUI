@@ -79,6 +79,8 @@ export interface ModeInfo {
 export interface ReplyVersion {
   content: string;
   attachments?: AttachmentRecord[];
+  /** Full WebUI timeline (thinking, tools and answers) for this version. */
+  web?: WebTurnRecord;
 }
 
 export interface HistoryMessage {
@@ -90,6 +92,8 @@ export interface HistoryMessage {
   replies?: ReplyVersion[];
   /** Index of the reply currently shown in ``replies``. */
   reply_index?: number;
+  /** UI-only persisted timeline; never included in model requests. */
+  web?: WebTurnRecord;
 }
 
 /** Version metadata of one assistant reply; ``index`` is its assistant ordinal. */
@@ -201,6 +205,9 @@ export interface LiveTurnSnapshot {
   /** Tool parts may carry the snake-case raw args / live output buffers. */
   parts: (MessagePart & { args_raw?: string; output_live?: string })[];
 }
+
+/** The displayable portion of a turn persisted on an assistant history entry. */
+export type WebTurnRecord = Pick<LiveTurnSnapshot, 'thinking' | 'parts'>;
 
 export interface UserMessage {
   kind: 'user';
