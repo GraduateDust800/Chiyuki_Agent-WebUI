@@ -174,6 +174,12 @@ export interface AssistantMessage {
   id: string;
   thinking: ThinkingState;
   parts: MessagePart[];
+  /**
+   * Canonical final answer from the server. The timeline parts also contain
+   * intermediate narration emitted before tool calls; TTS must read only this
+   * field, while the UI continues showing every part.
+   */
+  finalText?: string;
   /** Files this turn delivered (persisted on the history entry). */
   attachments?: AttachmentRecord[];
   done: boolean;

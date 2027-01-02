@@ -104,20 +104,26 @@ export async function getTtsStatus(force = false): Promise<TtsStatus | null> {
   return pending;
 }
 
-export async function speakText(text: string): Promise<TtsSpeakResult> {
+/**
+ * Read ``text`` aloud.  ``sessionId`` is the chat the page is showing: the
+ * backend uses it to pick the persona the rewrite imitates (the session's
+ * profile persona, or the global one), so the voice matches the character
+ * that wrote the reply.
+ */
+export async function speakText(text: string, sessionId?: string | null): Promise<TtsSpeakResult> {
   return request<TtsSpeakResult>('/api/plugin-api/tts/speak', {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, session_id: sessionId || '' }),
   });
 }
 
 /* ------------------------------------------------------------------ streaming */
 
 /** Start a streaming synthesis; the parts are collected with pollSpeechStream. */
-export async function startSpeechStream(text: string): Promise<TtsStreamStart> {
+export async function startSpeechStream(text: string, sessionId?: string | null): Promise<TtsStreamStart> {
   return request<TtsStreamStart>('/api/plugin-api/tts/speak_stream', {
     method: 'POST',
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({ text, session_id: sessionId || '' }),
   });
 }
 

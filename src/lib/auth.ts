@@ -24,6 +24,11 @@ export interface Account {
   legacy?: boolean;
 }
 
+export interface AiAvatarInfo {
+  url: string;
+  updated_at?: string;
+}
+
 export interface AuthStatus {
   enabled: boolean;
   needs_setup: boolean;
@@ -31,6 +36,7 @@ export interface AuthStatus {
   registration_locked: boolean;
   authenticated: boolean;
   account: Account | null;
+  ai_avatar?: AiAvatarInfo;
 }
 
 export interface AuthResult {
@@ -164,6 +170,21 @@ export async function removeMyAvatar(): Promise<{ account: Account }> {
   const result = await request<{ account: Account }>('/api/auth/me/avatar', { method: 'DELETE' });
   if (result.account) setCurrentAccount(result.account);
   return result;
+}
+
+export async function uploadAiAvatar(file: File): Promise<{ ai_avatar: AiAvatarInfo }> {
+  const form = new FormData();
+  form.append('file', file);
+  const response = await fetch('/api/ai-avatar', {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: form,
+  });
+  return parseResponse<{ ai_avatar: AiAvatarInfo }>(response);
+}
+
+export async function removeAiAvatar(): Promise<{ ai_avatar: AiAvatarInfo }> {
+  return request<{ ai_avatar: AiAvatarInfo }>('/api/ai-avatar', { method: 'DELETE' });
 }
 
 export async function listAccounts(): Promise<{ accounts: Account[]; settings: Record<string, unknown> }> {

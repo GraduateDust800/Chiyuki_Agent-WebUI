@@ -15,14 +15,21 @@ const ACCEPTED_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
  * username and role stay read-only here (admins change those in the panel).
  */
 export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => void }): ReactNode {
-  const { account, updateProfile, uploadAvatar, removeAvatar } = useAuth();
+  const {
+    account, aiAvatarUrl, updateProfile, uploadAvatar, removeAvatar,
+    uploadAiAvatar, removeAiAvatar,
+  } = useAuth();
   const [name, setName] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
+  const [aiFile, setAiFile] = useState<File | null>(null);
+  const [aiPreview, setAiPreview] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [broken, setBroken] = useState(false);
+  const [aiBroken, setAiBroken] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const aiInputRef = useRef<HTMLInputElement>(null);
 
   // Reset the form each time the dialog opens (not on every account refresh,
   // otherwise finishing an upload would wipe the pending state).
@@ -31,8 +38,11 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
     setName(account?.display_name || '');
     setFile(null);
     setPreview('');
+    setAiFile(null);
+    setAiPreview('');
     setError('');
     setBroken(false);
+    setAiBroken(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -47,6 +57,16 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
   }, [file]);
 
   useEffect(() => {
+    if (!aiFile) {
+      setAiPreview('');
+      return;
+    }
+    const url = URL.createObjectURL(aiFile);
+    setAiPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [aiFile]);
+
+  useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -59,27 +79,41 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
     setBroken(false);
   }, [preview, account?.avatar]);
 
+  useEffect(() => {
+    setAiBroken(false);
+  }, [aiPreview, aiAvatarUrl]);
+
   if (!open || !account) return null;
 
   const label = account.display_name || account.username;
   const initial = label.slice(0, 1).toUpperCase();
   const storedAvatar = avatarUrl(account);
   const src = preview || (!broken ? storedAvatar : '');
+  const aiSrc = aiPreview || (!aiBroken ? aiAvatarUrl : '');
+
+  const checkFile = (picked: File): boolean => {
+    if (!ACCEPTED_TYPES.includes(picked.type)) {
+      setError(t('auth_avatar_bad_type', '仅支持 PNG / JPEG / GIF / WebP 图片'));
+      return false;
+    }
+    if (picked.size > MAX_AVATAR_BYTES) {
+      setError(t('auth_avatar_too_large', '图片不能超过 2 MB'));
+      return false;
+    }
+    setError('');
+    return true;
+  };
 
   const pickFile = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = event.target.files?.[0];
     event.target.value = '';
-    if (!picked) return;
-    if (!ACCEPTED_TYPES.includes(picked.type)) {
-      setError(t('auth_avatar_bad_type', '仅支持 PNG / JPEG / GIF / WebP 图片'));
-      return;
-    }
-    if (picked.size > MAX_AVATAR_BYTES) {
-      setError(t('auth_avatar_too_large', '图片不能超过 2 MB'));
-      return;
-    }
-    setError('');
-    setFile(picked);
+    if (picked && checkFile(picked)) setFile(picked);
+  };
+
+  const pickAiFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = event.target.files?.[0];
+    event.target.value = '';
+    if (picked && checkFile(picked)) setAiFile(picked);
   };
 
   const save = async () => {
@@ -88,6 +122,13 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
     try {
       if (file) {
         const uploaded = await uploadAvatar(file);
+        if (!uploaded.ok) {
+          setError(uploaded.error || t('auth_failed', '操作失败'));
+          return;
+        }
+      }
+      if (aiFile) {
+        const uploaded = await uploadAiAvatar(aiFile);
         if (!uploaded.ok) {
           setError(uploaded.error || t('auth_failed', '操作失败'));
           return;
@@ -124,10 +165,26 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
     }
   };
 
+  const clearAiAvatar = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      const removed = await removeAiAvatar();
+      if (!removed.ok) {
+        setError(removed.error || t('auth_failed', '操作失败'));
+        return;
+      }
+      setAiFile(null);
+      showToast(t('auth_avatar_removed', '头像已移除'), 'success');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
       <div
-        className="animate-menu-pop-down w-full max-w-sm rounded-2xl border border-border bg-surface p-5 shadow-xl"
+        className="animate-menu-pop-down max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-border bg-surface p-5 shadow-xl"
         role="dialog"
         aria-modal="true"
       >
@@ -136,52 +193,102 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
           {t('auth_profile_desc', '修改头像与昵称，只影响你自己的账号。')}
         </p>
 
-        <div className="mt-4 flex items-center gap-4">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-accent-soft text-xl font-semibold text-accent-soft-foreground">
-            {src ? (
-              <img
-                src={src}
-                alt={label}
-                className="h-full w-full object-cover"
-                onError={() => setBroken(true)}
-              />
-            ) : (
-              initial
-            )}
-          </div>
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <span className="text-xs font-medium">{t('auth_avatar', '头像')}</span>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => inputRef.current?.click()}>
-                {t('auth_avatar_change', '更换头像')}
-              </Button>
-              {storedAvatar && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className={`cursor-pointer rounded-lg px-2 py-1 text-xs text-muted transition hover:bg-surface-hover ${
-                    busy ? 'pointer-events-none opacity-50' : ''
-                  }`}
-                  onClick={clearAvatar}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') void clearAvatar();
-                  }}
-                >
-                  {t('auth_avatar_remove', '移除头像')}
-                </span>
+        <div className="mt-4 flex flex-col gap-4">
+          <div className="flex items-center gap-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-accent-soft text-xl font-semibold text-accent-soft-foreground">
+              {src ? (
+                <img
+                  src={src}
+                  alt={label}
+                  className="h-full w-full object-cover"
+                  onError={() => setBroken(true)}
+                />
+              ) : (
+                initial
               )}
             </div>
-            <span className="text-[11px] text-muted">
-              {t('auth_avatar_hint', '支持 PNG / JPEG / GIF / WebP，最大 2 MB。')}
-            </span>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <span className="text-xs font-medium">{t('auth_my_avatar', '我的头像')}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => inputRef.current?.click()}>
+                  {t('auth_avatar_change', '更换头像')}
+                </Button>
+                {storedAvatar && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className={`cursor-pointer rounded-lg px-2 py-1 text-xs text-muted transition hover:bg-surface-hover ${
+                      busy ? 'pointer-events-none opacity-50' : ''
+                    }`}
+                    onClick={clearAvatar}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') void clearAvatar();
+                    }}
+                  >
+                    {t('auth_avatar_remove', '移除头像')}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-muted">
+                {t('auth_avatar_hint', '支持 PNG / JPEG / GIF / WebP，最大 2 MB。')}
+              </span>
+            </div>
+            <input
+              ref={inputRef}
+              type="file"
+              accept={ACCEPTED_TYPES.join(',')}
+              className="hidden"
+              onChange={pickFile}
+            />
           </div>
-          <input
-            ref={inputRef}
-            type="file"
-            accept={ACCEPTED_TYPES.join(',')}
-            className="hidden"
-            onChange={pickFile}
-          />
+
+          <div className="flex items-center gap-4 border-t border-border/60 pt-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent/15 text-sm font-semibold text-accent ring-1 ring-accent/20">
+              {aiSrc ? (
+                <img
+                  src={aiSrc}
+                  alt={t('auth_ai_avatar', 'AI 头像')}
+                  className="h-full w-full object-cover"
+                  onError={() => setAiBroken(true)}
+                />
+              ) : (
+                'AI'
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <span className="text-xs font-medium">{t('auth_ai_avatar', 'AI 头像')}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => aiInputRef.current?.click()}>
+                  {t('auth_avatar_change', '更换头像')}
+                </Button>
+                {aiAvatarUrl && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    className={`cursor-pointer rounded-lg px-2 py-1 text-xs text-muted transition hover:bg-surface-hover ${
+                      busy ? 'pointer-events-none opacity-50' : ''
+                    }`}
+                    onClick={clearAiAvatar}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') void clearAiAvatar();
+                    }}
+                  >
+                    {t('auth_avatar_remove', '移除头像')}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-muted">
+                {t('auth_ai_avatar_hint', '保存在账号系统中，对所有用户与对话生效。')}
+              </span>
+            </div>
+            <input
+              ref={aiInputRef}
+              type="file"
+              accept={ACCEPTED_TYPES.join(',')}
+              className="hidden"
+              onChange={pickAiFile}
+            />
+          </div>
         </div>
 
         <div className="mt-4 flex flex-col gap-3">

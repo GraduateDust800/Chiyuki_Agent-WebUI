@@ -50,8 +50,11 @@ function messageOf(error: unknown): string {
  * Speaker under an assistant bubble. Renders nothing at all unless the ``tts``
  * plugin is loaded and its WebUI button is enabled, so disabling the plugin or
  * turning the feature off changes nothing else in the chat.
+ *
+ * ``sessionId`` (the chat this bubble belongs to) is forwarded so the rewrite
+ * follows that chat's persona instead of the global one.
  */
-export function SpeakButton({ text }: { text: string }): ReactNode {
+export function SpeakButton({ text, sessionId }: { text: string; sessionId?: string | null }): ReactNode {
   const [status, setStatus] = useState<TtsStatus | null>(null);
   const [phase, setPhase] = useState<'idle' | 'loading' | 'playing'>('idle');
   const requestRef = useRef(0);
@@ -99,7 +102,7 @@ export function SpeakButton({ text }: { text: string }): ReactNode {
    * next one is still being synthesized. Returns once the last part is queued.
    */
   const speakStreaming = async (value: string, request: number, client: SpeechClient) => {
-    const started = await startSpeechStream(value);
+    const started = await startSpeechStream(value, sessionId);
     if (request !== requestRef.current) {
       if (started.token) void cancelSpeechStream(started.token);
       return;
@@ -170,7 +173,7 @@ export function SpeakButton({ text }: { text: string }): ReactNode {
           await speakStreaming(trimmed, request, client);
           return;
         }
-        const result = await speakText(trimmed);
+        const result = await speakText(trimmed, sessionId);
         if (request !== requestRef.current) return;
         if (!result.success || !result.urls || result.urls.length === 0) {
           throw new Error(result.error || t('speak_failed', 'Speech synthesis failed'));

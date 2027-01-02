@@ -13,13 +13,17 @@ import {
   login as apiLogin,
   logout as apiLogout,
   register as apiRegister,
+  removeAiAvatar as apiRemoveAiAvatar,
   removeMyAvatar,
   setCurrentAccount,
   updateMyProfile,
+  uploadAiAvatar as apiUploadAiAvatar,
   uploadMyAvatar,
   type Account,
+  type AiAvatarInfo,
   type AuthStatus,
 } from '../lib/auth';
+import { getAvatar as getLegacyAvatar } from '../lib/config';
 import { socket } from '../lib/socket';
 
 export type AuthPhase = 'loading' | 'setup' | 'anonymous' | 'authenticated';
@@ -42,6 +46,9 @@ export interface AuthContextValue {
   updateProfile: (displayName: string) => Promise<ProfileResult>;
   uploadAvatar: (file: File) => Promise<ProfileResult>;
   removeAvatar: () => Promise<ProfileResult>;
+  aiAvatarUrl: string;
+  uploadAiAvatar: (file: File) => Promise<ProfileResult>;
+  removeAiAvatar: () => Promise<ProfileResult>;
   refresh: () => Promise<void>;
 }
 
@@ -93,6 +100,18 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
       socket.off('connect_error', onConnectError as never);
     };
   }, [refresh]);
+
+  // AI avatar is shared by every user: update live when another tab changes it.
+  useEffect(() => {
+    const onAiAvatarUpdated = (payload: { ai_avatar?: AiAvatarInfo }) => {
+      if (!payload?.ai_avatar) return;
+      setStatus((prev) => (prev ? { ...prev, ai_avatar: payload.ai_avatar } : prev));
+    };
+    socket.on('ai_avatar:updated', onAiAvatarUpdated as never);
+    return () => {
+      socket.off('ai_avatar:updated', onAiAvatarUpdated as never);
+    };
+  }, []);
 
   const login = useCallback(async (username: string, password: string) => {
     try {
@@ -168,6 +187,33 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
     }
   }, [refresh]);
 
+  const uploadAiAvatar = useCallback(async (file: File): Promise<ProfileResult> => {
+    try {
+      await apiUploadAiAvatar(file);
+      await refresh();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  }, [refresh]);
+
+  const removeAiAvatar = useCallback(async (): Promise<ProfileResult> => {
+    try {
+      await apiRemoveAiAvatar();
+      await refresh();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  }, [refresh]);
+
+  // Fall back to the legacy page config only while talking to an old server
+  // that does not report ``ai_avatar`` in /api/auth/status yet.
+  const legacyAi = getLegacyAvatar('ai');
+  const aiAvatarUrl = status?.ai_avatar !== undefined
+    ? status.ai_avatar.url
+    : legacyAi.type === 'image' ? legacyAi.value : '';
+
   const value = useMemo<AuthContextValue>(() => ({
     phase,
     account,
@@ -180,9 +226,12 @@ export function AuthProvider({ children }: { children: ReactNode }): ReactNode {
     updateProfile,
     uploadAvatar,
     removeAvatar,
+    aiAvatarUrl,
+    uploadAiAvatar,
+    removeAiAvatar,
     refresh,
-  }), [phase, account, status, login, register, logout, changePassword,
-       updateProfile, uploadAvatar, removeAvatar, refresh]);
+  }), [phase, account, status, aiAvatarUrl, login, register, logout, changePassword,
+       updateProfile, uploadAvatar, removeAvatar, uploadAiAvatar, removeAiAvatar, refresh]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -102,6 +102,7 @@ function restoredAssistant(
   attachments?: AttachmentRecord[],
   web?: WebTurnRecord | null,
 ): AssistantMessage {
+  const finalText = (content || '').trim();
   const storedParts = [...(web?.parts || [])];
   // Legacy records have only content. This also repairs an interrupted record
   // whose final answer was committed without a corresponding answer event.
@@ -113,6 +114,7 @@ function restoredAssistant(
     ...newAssistant(),
     done: true,
     restored: true,
+    finalText,
     attachments: attachments || [],
     thinking: {
       active: false,
@@ -236,7 +238,7 @@ type Action =
   | ({ type: 'TOOL_RESULT'; id: string; name?: string; output: string } & SessionArg)
   | ({ type: 'ASK_START'; ask: AskCardData } & SessionArg)
   | ({ type: 'ASK_ANSWERED'; id: string; answer: string } & SessionArg)
-  | ({ type: 'MESSAGE_COMPLETE' } & SessionArg)
+  | ({ type: 'MESSAGE_COMPLETE'; content?: string } & SessionArg)
   | ({ type: 'FINALIZE_MESSAGE'; content: string; attachments?: AttachmentRecord[] } & SessionArg)
   | ({ type: 'COMPACTION_NOTICE'; summary: string; removed: number; remaining: number } & SessionArg)
   | ({ type: 'SET_TODOS'; todos: TodoItem[] })
@@ -764,6 +766,7 @@ function reducer(state: AppState, action: Action): AppState {
       next[target] = {
         ...current,
         parts: [...kept, ...answer],
+        finalText: action.content || '',
         attachments: action.attachments ?? current.attachments,
         done: true,
         interrupted: false,
@@ -772,7 +775,13 @@ function reducer(state: AppState, action: Action): AppState {
     }
     case 'MESSAGE_COMPLETE': {
       const sid = resolveSessionId(state, action.sessionId);
-      const next = mutateSession(state, sid, (m) => ({ ...m, done: true }));
+      const next = mutateSession(state, sid, (m) => ({
+        ...m,
+        done: true,
+        // An empty final answer is meaningful when a turn was preempted after
+        // tool-call narration: do not preserve that narration as TTS text.
+        finalText: action.content ?? m.finalText ?? '',
+      }));
       return withProcessing(next, sid, false);
     }
     case 'COMPACTION_NOTICE': {
@@ -1608,24 +1617,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
       session_id?: string;
       todos?: TodoItem[];
       versions?: VersionInfo[];
+      /** Canonical final answer for the just-finished turn. */
+      content?: string;
       /** False = the server held the final answer back until the turn ended. */
       stream?: boolean;
       history?: HistoryMessage[];
     }) => {
+      // The server normally includes the final answer directly. Older servers
+      // only send history, so take the last assistant entry as a fallback.
+      let finalContent = typeof data?.content === 'string' ? data.content : '';
+      let attachments: AttachmentRecord[] | undefined;
+      if (finalContent === '' && Array.isArray(data?.history)) {
+        for (let i = data.history.length - 1; i >= 0; i -= 1) {
+          const entry = data.history[i];
+          if (entry.role !== 'assistant') continue;
+          finalContent = entry.content || '';
+          attachments = entry.attachments;
+          break;
+        }
+      }
+
       // A non-streaming turn sent no answer chunks. Merge the finished reply
       // into the live assistant bubble so its thinking blocks and tool cards
       // survive; only if this tab never mounted that bubble (e.g. it missed the
       // whole turn) fall back to the persisted history.
       if (data?.stream === false && Array.isArray(data.history)) {
-        let content = '';
-        let attachments: AttachmentRecord[] | undefined;
-        for (let i = data.history.length - 1; i >= 0; i -= 1) {
-          const entry = data.history[i];
-          if (entry.role !== 'assistant') continue;
-          content = entry.content || '';
-          attachments = entry.attachments;
-          break;
-        }
+        const content = finalContent;
         const sid = data.session_id;
         const messages = sid ? stateRef.current.messagesBySession[sid] || [] : [];
         const hasAssistant = messages.some((msg) => msg.kind === 'assistant');
@@ -1639,9 +1656,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } else {
           dispatch({ type: 'LOAD_HISTORY', sessionId: data.session_id, history: data.history });
         }
-        dispatch({ type: 'MESSAGE_COMPLETE', sessionId: data.session_id });
+        dispatch({
+          type: 'MESSAGE_COMPLETE',
+          sessionId: data.session_id,
+          content,
+        });
       } else {
-        dispatch({ type: 'MESSAGE_COMPLETE', sessionId: data?.session_id });
+        dispatch({
+          type: 'MESSAGE_COMPLETE',
+          sessionId: data?.session_id,
+          content: finalContent,
+        });
       }
       if (Array.isArray(data?.versions)) {
         dispatch({

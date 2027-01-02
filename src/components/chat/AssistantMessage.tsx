@@ -3,7 +3,6 @@ import { Fragment, useMemo, useState } from 'react';
 import { useApp } from '../../store/AppContext';
 import { useAuth } from '../../store/AuthContext';
 import { t } from '../../lib/i18n';
-import { getAvatar } from '../../lib/config';
 import { avatarUrl } from '../../lib/auth';
 import type { AssistantMessage as AssistantMessageType, MessagePart } from '../../types';
 import { attachmentsFromParts, mergeAttachments } from '../../lib/attachments';
@@ -23,15 +22,16 @@ import { confirmDialog } from '../../lib/confirm';
 import { foldSummary, planFold } from '../../lib/messageFold';
 
 function Avatar({ role }: { role: 'ai' | 'user' }): ReactNode {
-  const cfg = getAvatar(role);
-  const { account } = useAuth();
-  // A user's own uploaded avatar wins over the legacy global ``avatar.user``;
-  // the config value still acts as the default for accounts without one.
-  const accountAvatar = role === 'user' ? avatarUrl(account) : '';
-  const src = accountAvatar || (cfg.type === 'image' ? cfg.value : '');
+  const { account, aiAvatarUrl } = useAuth();
+  // Avatars come from profile storage (account avatar / AI avatar), never from
+  // the legacy plugin config file. Users without an avatar get their initial.
+  const src = role === 'user' ? avatarUrl(account) : aiAvatarUrl;
+  const initial = role === 'user'
+    ? (account?.display_name || account?.username || 'U').slice(0, 1).toUpperCase()
+    : 'AI';
   return (
     <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent/15 text-xs font-semibold text-accent ring-1 ring-accent/20">
-      {src ? <img src={src} alt={role} className="h-full w-full object-cover" /> : cfg.value}
+      {src ? <img src={src} alt={role} className="h-full w-full object-cover" /> : initial}
     </div>
   );
 }
@@ -80,6 +80,11 @@ export function AssistantMessage({
     .trim();
   // Copy / export should read like a normal reply, not like a pair of fences.
   const answerText = useMemo(() => richSegmentsToText(rawAnswer), [rawAnswer]);
+  // TTS reads only the server's final reply. Older records without that field
+  // fall back to the assembled answer parts.
+  const spokenText = message.finalText !== undefined
+    ? richSegmentsToText(message.finalText)
+    : answerText;
   const lastPartId = message.parts.length ? message.parts[message.parts.length - 1].id : null;
   // Files delivered by tools are appended to the bubble automatically: the
   // tool result only carries metadata, so the model never has to echo a link.
@@ -249,9 +254,9 @@ export function AssistantMessage({
           </button>
         )}
 
-        {!selectionMode && message.done && (answerText || (message.versionCount ?? 0) > 1) && (
+        {!selectionMode && message.done && (spokenText || (message.versionCount ?? 0) > 1) && (
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <SpeakButton text={answerText} />
+            <SpeakButton text={spokenText} sessionId={currentSessionId} />
             <BranchSwitcher
               count={message.versionCount}
               index={message.versionIndex}

@@ -5,7 +5,7 @@ export type ToolNoun = 'command' | 'edit' | 'read' | 'search' | 'tool';
 
 /**
  * Group tool names into the nouns used by the summary line. Only calls that
- * share one group get a specific noun (``5 次命令调用``); a mixed chain falls
+ * share one group get a specific noun (``5 次命令执行``); a mixed chain falls
  * back to the generic ``5 次工具调用``.
  */
 const TOOL_NOUNS: Record<string, Exclude<ToolNoun, 'tool'>> = {
@@ -38,20 +38,20 @@ const TOOL_NOUN_LABELS: Record<
   }
 > = {
   command: {
-    one: { key: 'message_fold_command_one', fallback: '{n} command call' },
-    other: { key: 'message_fold_commands', fallback: '{n} command calls' },
+    one: { key: 'message_fold_command_one', fallback: '{n} command' },
+    other: { key: 'message_fold_commands', fallback: '{n} commands' },
   },
   edit: {
-    one: { key: 'message_fold_edit_one', fallback: '{n} edit call' },
-    other: { key: 'message_fold_edits', fallback: '{n} edit calls' },
+    one: { key: 'message_fold_edit_one', fallback: '{n} edit' },
+    other: { key: 'message_fold_edits', fallback: '{n} edits' },
   },
   read: {
-    one: { key: 'message_fold_read_one', fallback: '{n} read call' },
-    other: { key: 'message_fold_reads', fallback: '{n} read calls' },
+    one: { key: 'message_fold_read_one', fallback: '{n} file read' },
+    other: { key: 'message_fold_reads', fallback: '{n} file reads' },
   },
   search: {
-    one: { key: 'message_fold_search_one', fallback: '{n} search call' },
-    other: { key: 'message_fold_searches', fallback: '{n} search calls' },
+    one: { key: 'message_fold_search_one', fallback: '{n} search' },
+    other: { key: 'message_fold_searches', fallback: '{n} searches' },
   },
   tool: {
     one: { key: 'message_fold_tool_one', fallback: '{n} tool call' },
@@ -129,7 +129,7 @@ export function planFold(parts: MessagePart[]): FoldPlan | null {
   return { tailStart, messageCount, toolCount: tools.length, toolNoun };
 }
 
-/** ``3 条消息, 8 次阅读调用`` — localized summary shown on the toggle. */
+/** ``3 条消息，8 次文件读取`` — localized summary shown on the toggle. */
 export function foldSummary(plan: FoldPlan): string {
   const chunks: string[] = [];
   if (plan.messageCount > 0) {
